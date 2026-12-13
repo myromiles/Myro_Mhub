@@ -1,0 +1,34 @@
+import express from 'express';
+import { config } from './config.js';
+import { FilmpalastProvider } from './providers/filmpalast.js';
+
+const app = express();
+const fp = new FilmpalastProvider(config.sources.filmpalast);
+const manifest = {
+  id: 'de.myro.filmpalast', name: 'Filmpalast – Multi-Quellen', specVersion: 2, version: '0.1.0',
+  description: 'Deutsche Film- und Serienkataloge. Filmpalast ist die erste Quelle; weitere Provider können modular ergänzt werden.',
+  resources: ['catalog', 'item', 'source'], types: ['video', 'series'], languages: ['de'], regions: ['DE', 'AT', 'CH'],
+  catalogs: [
+    { id: 'featured', name: 'Empfohlen', type: 'video', options: { shape: 'portrait' } },
+    { id: 'movies', name: 'Filme', type: 'video', features: { search: true } },
+    { id: 'series', name: 'Serien', type: 'series', features: { search: true } }
+  ],
+  'x-myro-sources': Object.values(config.sources).map(({ id, name, enabled }) => ({ id, name, enabled }))
+};
+app.use((req, res, next) => { res.set('Access-Control-Allow-Origin', '*'); res.set('Access-Control-Allow-Headers', 'Content-Type, Mhub-Config'); res.set('Cache-Control', 'public, max-age=60'); next(); });
+app.get('/health', (_req, res) => res.json({ ok: true, addon: manifest.id }));
+app.get('/mhub-addon.json', (_req, res) => res.json(manifest));
+app.get('/catalog/:type/:catalogId.json', async (req, res, next) => {
+  try {
+    const items = await fp.catalog(req.params.catalogId, { search: req.query.search || '', page: Math.max(1, Number(req.query.cursor || 1)) });
+    res.json({ items: items.map(({ _sourcePage, ...item }) => ({ ...item, sources: undefined })) });
+  } catch (e) { next(e); }
+});
+app.get('/item/:type/:id.json', async (req, res, next) => {
+  try { res.json(await fp.item(decodeURIComponent(req.params.id), req.params.type)); } catch (e) { next(e); }
+});
+app.get('/source/:type/:id.json', async (req, res, next) => {
+  try { res.json({ sources: await fp.sources(decodeURIComponent(req.params.id)) }); } catch (e) { next(e); }
+});
+app.use((err, _req, res, _next) => { console.error(err); res.status(502).json({ error: 'upstream_unavailable', message: err.message }); });
+app.listen(config.port, '0.0.0.0', () => console.log(`mHub addon listening on http://0.0.0.0:${config.port}`));

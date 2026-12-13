@@ -1,0 +1,178 @@
+import express from 'express';
+import { config } from './config.js';
+import { FilmpalastProvider } from './providers/filmpalast.js';
+
+const app = express();
+
+class HttpError extends Error {
+  constructor(status, message) {
+    super(message);
+    this.status = status;
+  }
+}
+
+// Zentrale Provider-Registrierung
+const providerFactories = {
+  filmpalast: settings => new FilmpalastProvider(settings)
+};
+
+const providers = new Map();
+
+for (const [key, settings] of Object.entries(config.sources)) {
+  if (!settings.enabled) continue;
+
+  const factory = providerFactories[key];
+
+  if (!factory) {
+    throw new Error(`Kein Provider-Modul für "${key}" registriert.`);
+  }
+
+  providers.set(key, factory(settings));
+}
+
+const fp = providers.get('filmpalast');
+
+if (!fp) {
+  throw new Error('Filmpalast ist nicht aktiviert oder nicht registriert.');
+}
+
+const manifest = {
+  id: 'de.myro.filmpalast',
+  name: 'Filmpalast – Multi-Quellen',
+  specVersion: 2,
+  version: '0.1.1',
+  description: 'Deutsche Film- und Serienkataloge mit modularen Quellen.',
+  resources: ['catalog', 'item', 'source'],
+  types: ['video', 'series'],
+  languages: ['de'],
+  regions: ['DE', 'AT', 'CH'],
+  catalogs: [
+    { id: 'featured', name: 'Empfohlen', type: 'video', options: { shape: 'portrait' } },
+    { id: 'movies', name: 'Filme', type: 'video', features: { search: true } },
+    { id: 'series', name: 'Serien', type: 'series', features: { search: true } }
+  ],
+  'x-myro-sources': Object.values(config.sources).map(
+    ({ id, name, enabled }) => ({ id, name, enabled })
+  )
+};
+
+// CORS und Preflight
+app.use((req, res, next) => {
+  res.set('Access-Control-Allow-Origin', '*');
+  res.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+  res.set('Access-Control-Allow-Headers', 'Content-Type, Mhub-Config');
+  res.set('Access-Control-Max-Age', '86400');
+  res.set('Cache-Control', 'public, max-age=60');
+
+  if (req.method === 'OPTIONS') {
+    return res.sendStatus(204);
+  }
+
+  next();
+});
+
+app.get('/health', (_req, res) => {
+  res.json({
+    ok: true,
+    addon: manifest.id,
+    providers: [...providers.keys()]
+  });
+});
+
+app.get('/mhub-addon.json', (_req, res) => {
+  res.json(manifest);
+});
+
+app.get('/catalog/:type/:catalogId.json', async (req, res, next) => {
+  try {
+    const { type, catalogId } = req.params;
+    const catalog = manifest.catalogs.find(
+      entry => entry.id === catalogId && entry.type === type
+    );
+
+    if (!catalog) {
+      throw new HttpError(404, 'Katalog oder Inhaltstyp nicht gefunden.');
+    }
+
+    const page = Number(req.query.cursor || 1);
+
+    if (!Number.isInteger(page) || page < 1) {
+      throw new HttpError(400, 'Ungültiger Seiten-Cursor.');
+    }
+
+    const items = await fp.catalog(catalogId, {
+      search: String(req.query.search || ''),
+      page
+    });
+
+    res.json({
+      items: items.map(({ _sourcePage, ...item }) => item)
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get('/item/:type/:id.json', async (req, res, next) => {
+  try {
+    const { type, id } = req.params;
+
+    if (!['video', 'series'].includes(type)) {
+      throw new HttpError(400, 'Ungültiger Inhaltstyp.');
+    }
+
+    if (!id.startsWith('fp:')) {
+      throw new HttpError(404, 'Unbekannte Inhalts-ID.');
+    }
+
+    const item = await fp.item(id, type);
+
+    if (!item) {
+      throw new HttpError(404, 'Inhalt nicht gefunden.');
+    }
+
+    res.json(item);
+  } catch (error) {
+    next(errorexit  }
+});
+
+app.get('/source/:type/:id.json', async (req, res, next) => {
+  try {
+    const { type, id } = req.params;
+
+    if (!['video', 'series'].includes(type)) {
+      throw new HttpError(400, 'Ungültiger Inhaltstyp.');
+    }
+
+    if (!id.startsWith('fp:')) {
+      throw new HttpError(404, 'Unbekannte Inhalts-ID.');
+    }
+
+    const sources = await fp.sources(id, type);
+    res.json({ sources });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// Nicht vorhandene Routen
+app.use((_req, _res, next) => {
+  next(new HttpError(404, 'Endpunkt nicht gefunden.'));
+});
+
+// Zentrale Fehlerbehandlung
+app.use((error, _req, res, _next) => {
+  const status = error.status || 502;
+
+  console.error(`[HTTP ${status}] ${error.message}`);
+
+  res.status(status).json({
+    error: status === 502 ? 'upstream_unavailable' : 'request_error',
+    message: error.message
+  });
+});
+
+app.listen(config.port, '0.0.0.0', () => {
+  console.log(`mHub addon listening on http://0.0.0.0:${config.port}`);
+  console.log(`Aktive Provider: ${[...providers.keys()].join(', ')}`);
+});
