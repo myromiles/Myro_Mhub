@@ -1,10 +1,19 @@
 {
-  "name": "filmpalast-mhub-addon",
-  "version": "0.1.0",
+  "name": "myro-mhub",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Modular mHub Protocol v2 addon starter; Filmpalast adapter first.",
-  "scripts": {"start": "node src/server.js", "test": "node --test"},
-  "engines": {"node": ">=20"},
-  "dependencies": {"cheerio": "^1.0.0", "express": "^4.21.2"}
+  "description": "MYRO MEDIA mHub Addon",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "cheerio": "^1.0.0",
+    "express": "^4.21.2",
+    "@mediahubmx/v1-bridge": "^1.1.0"
+  }
 }
